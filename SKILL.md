@@ -63,7 +63,7 @@ Windows 使用 `py -3` 或 `python`；在 PowerShell 用 `py -3 "$STORAGE_SKILL_
      - 红灯不给删除/卸载按钮：应用在系统目录、可能要管理员密码、可能有自带卸载器和残留，后台代删不稳妥。
      - 纯系统文件、APFS 快照不要单独列红卡（没有清理决策），归蓝色即可；系统层面的释放技巧（重启释 swap、Time Machine 快照策略、可清除空间自动回收）写进 `summary.long_term` 长期建议。
 
-不要把项目、git worktree（包括 `.git` 指针文件）、项目依赖或整个开发工具目录当作缓存。Windows 二次查看大小也要排除 junction/symlink，不能只看体积或目录名判断可删。pnpm store 优先 `pnpm store prune`，Go 模块缓存优先 `go clean -modcache`；不提供整个 store、global 或工具安装根目录的删除按钮。硬链接不因删除另一条链接就失效，但也不能把逻辑大小当作一定可释放的空间。
+不要把项目、git worktree（包括 `.git` 指针文件）、项目依赖或整个开发工具目录当作缓存。Windows 二次查看大小也要排除 junction/symlink，不能只看体积或目录名判断可删。pnpm store 优先 `pnpm store prune`，Go 模块缓存优先 `go clean -modcache`；不提供整个 store、global 或工具安装根目录的删除按钮。`~/.gradle`、`~/.m2` 同理：同层有 `gradle.properties`、`init.d`、`settings.xml` 等配置和 `mvn install` 生成的本地件，整目录不标绿灯，只有 `caches` / `repository` 子目录可 🟢。硬链接不因删除另一条链接就失效，但也不能把逻辑大小当作一定可释放的空间。
 
 每个 🟢 项要给：预估释放空间、清理前需关闭的进程、可一键复制的清理命令（用移到废纸篓或 App 自身清理入口的安全方式，谨慎用 `rm`；如用 `rm` 必须是明确的缓存子目录）。
 
@@ -75,13 +75,13 @@ Windows 使用 `py -3` 或 `python`；在 PowerShell 用 `py -3 "$STORAGE_SKILL_
 
 **🟢 项必须带 `trash_paths`**（具体可删的绝对路径数组，区别于人类可读的 `path` 展示字段）——这是网页删除按钮的前提，漏了按钮就不出现。
 
-**被符号链接引用的目录加 `clear_contents: true`**：清理目标被别的路径以符号链接指着时（如 `~/.cache` → `~/.dev-cache/cache`），给该项加 `"clear_contents": true`，服务端只清空目录里的内容、保留目录本身，链接不会悬空；配套命令也只清内容（如 `find <dir> -mindepth 1 -delete`），不给整目录删除或移废纸篓。判断方法：`ls -ld <路径>` 看是不是 symlink，或 `realpath <路径>` 与展示路径不一致。
+**被符号链接引用的目录加 `clear_contents: true`**：清理目标被别的路径以符号链接指着时（如 `~/.cache` → `~/.dev-cache/cache`），给该项加 `"clear_contents": true`，服务端只清空目录里的内容、保留目录本身，链接不会悬空；配套命令也只清内容（如 `find <dir> -mindepth 1 -delete`），不给整目录删除或移废纸篓。判断方法：`ls -ld <路径>` 看是不是 symlink，或 `realpath <路径>` 与展示路径不一致。**路径中间任何一段是链接/junction 都会被拒绝**（否则 `~/cache-link/notes.txt` 会真删到链接指向的 `~/Documents/notes.txt`）：只有被清理对象**自身**是链接、且它指向的不是文档/桌面/下载/图片/视频/音乐这类数据目录时才放行；此时 `trash_paths` 写 `~/.cache` 或它的 realpath 都行（服务端按 realpath 比对白名单）。
 
 **默认用一键删除模式（`server.py`）打开报告**，因为这个 skill 的核心价值就是网页上能直接清理：
 ```bash
 python3 "$STORAGE_SKILL_DIR/scripts/server.py" storage_analysis.json   # 自动开浏览器，Ctrl+C 停，闲置 30 分钟自动退出
 ```
-`server.py` 起在 127.0.0.1 + 随机端口 + 随机 token。🟢 项给「移到废纸篓」(可逆) +「直接删除」(不可逆，实际释放量以磁盘统计为准)；🟡 项给「在访达打开」+（有安全子路径时）「移到废纸篓」。**安全模型——三套白名单，权限从严到宽**：`rm` 只允许绿灯 `trash_paths`；`trash` 允许绿灯+橙灯 `trash_paths`（橙灯永远不能 rm）；`open`（在文件管理器打开，非破坏性）允许上述全部 + 橙灯真实 `path`。删除请求校验整个批次，限制在用户目录内，拒绝主目录、数据根目录、链接和项目/worktree；应用安装目录仅允许打开。所有请求 Host 校验，操作请求还校验 token，每次点击浏览器先 confirm。osascript/SHFileOperationW 入废纸篓，macOS 首次弹访达自动化授权点允许即可。
+`server.py` 起在 127.0.0.1 + 随机端口 + 随机 token。🟢 项给「移到废纸篓」(可逆) +「直接删除」(不可逆，实际释放量以磁盘统计为准)；🟡 项给「在访达打开」+（有安全子路径时）「移到废纸篓」。**安全模型——三套白名单，权限从严到宽**：`rm` 只允许绿灯 `trash_paths`；`trash` 允许绿灯+橙灯 `trash_paths`（橙灯永远不能 rm）；`open`（在文件管理器打开，非破坏性）允许上述全部 + 橙灯真实 `path`。删除请求校验整个批次，限制在用户目录内，拒绝主目录、数据根目录、链接（路径上任何一段链接/junction 都拒，只有 `clear_contents` 目标自身例外）和项目/worktree；应用安装目录仅允许打开。**HOME 之外的项不要给删除按钮**：Linux 的 `/var`、`/tmp`、`~/snap`，Windows 的 `Program Files`，macOS 的 `/Library`、`/opt` 等，删除白名单要求目标在用户目录内，放进 `trash_paths` 只会让按钮报「路径越界」，这些项只写命令区。所有请求 Host 校验，操作请求还校验 token，每次点击浏览器先 confirm。osascript/SHFileOperationW 入废纸篓，macOS 首次弹访达自动化授权点允许即可。
 
 仅当用户明确只想要一份可分享/留存的只读文件时，才用静态模式（无删除按钮，因为 `file://` 打开的页面碰不到文件系统）：
 ```bash

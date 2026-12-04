@@ -13,24 +13,39 @@ macOS / Windows / Linux 只读存储分析助手（agent 驱动的 skill，不�
 ## 平台状态（上游说法 + 本机实测）
 
 - **macOS**：完整实现并实测（扫描 / 报告 / 一键删除全验证过）。
-- **Windows**：含社区 Windows 真机反馈对应的修复，自动化验证见上游 CI；回收站桌面交互仍需按当前机器核实。本机用户 2026-12-04 确认：扫描 + 报告 + 一键删除已在真实 Windows 上测过。
+- **Windows**：含社区 Windows 真机反馈对应的修复；本仓库没有 CI，回归测试手动跑 `python -m unittest discover -s tests`。回收站链路已在本机实测（`SHFileOperationW` 入回收站、junction 不被跟随）。本机用户 2026-12-04 确认：扫描 + 报告 + 一键删除已在真实 Windows 上测过。
 - **Linux**：新增适配（`scan_linux` + `gio trash` / `xdg-open`），仅在 Ubuntu 26.04.1 LTS + GNOME + ZFS 单机实测；KDE/XFCE、无桌面、Fedora/Arch/Alpine、非 ZFS 均未实机测过。
 
 ## 安全模型（上游）
 
 - 扫描全程只读：只跑扫描 / 统计 / 列目录 / 读元信息。
 - 清理必须有明确授权：只请求分析不等于授权删除；用户已批准具体对象时，Agent 可在相同边界内代为操作。网页按钮保留逐次确认。
-- 网页一键删除是三套白名单：`rm` 只允许绿灯 `trash_paths`；`trash` 允许绿灯 + 橙灯 `trash_paths`（橙灯永远不能直接删）；`open` 允许上述全部 + 橙灯真实路径。删除请求校验整个批次，限制在用户目录内，拒绝主目录、数据根目录、链接和项目/worktree；应用安装目录仅允许打开。所有请求 Host 校验，操作请求还校验 token。
+- 网页一键删除是三套白名单：`rm` 只允许绿灯 `trash_paths`；`trash` 允许绿灯 + 橙灯 `trash_paths`（橙灯永远不能直接删）；`open` 允许上述全部 + 橙灯真实路径。删除请求校验整个批次，限制在用户目录内，拒绝主目录、数据根目录、项目/worktree，以及路径上任何一段是链接/junction 的目标（只有 `clear_contents` 目标自身是链接时例外）；应用安装目录仅允许打开。所有请求 Host 校验，操作请求还校验 token。
 - 服务只绑 `127.0.0.1`，随机端口 + 随机 token，闲置 30 分钟自动退出。
 - 被符号链接引用的目录用 `clear_contents: true`：只清内容、保留目录，链接不悬空。
 
-## 已知未修项（2026-12-04 sol 审旧版后，上游新版仍未完全修好）
+## 修复记录
 
-对旧版的 sol 评审（$0.1595）提了 7 项 must-fix，同步上游后复核：
+### 第一轮（2026-12-04，sol 审旧版提 7 项 must-fix）
 
-- 已修：主目录/链接/git 工作区拒绝删除（`validate_path`）、GET 也校验 Host、JSON 的 `<` 转义、符号链接用 `clear_contents` 处理、Windows 取消操作会报错。
-- 未修：`references/macos.md` 仍把整个 `~/.cargo` 和 `CoreSimulator` 标 🟢；macOS 回收站失败回退仍用 basename + 秒级时间戳拼目标，有撞名风险；POST 未校验 Origin / Content-Type；模板里“移到废纸篓可逆”仍是无条件说法。
-- 这些未修项不在本次同步范围内，修不修由用户再定。
+- 主目录/链接/git 工作区拒绝删除（`validate_path`）
+- GET 也校验 Host（防 DNS rebinding）
+- 报告 JSON 的 `<` `>` `&` 转义，`</script>` 打不破脚本块
+- 符号链接目录用 `clear_contents` 只清内容、保留目录
+- Windows 回收站取消/失败会报错，不再静默成功
+- `references/macos.md`、`linux.md` 的 `~/.cargo`、`CoreSimulator` 改 🟡，只留核实过的缓存子目录可 🟢
+- macOS 回收站失败不再回退到 basename + 秒级时间戳拼路径（失败即失败）
+- POST 要求 `Content-Type: application/json`，`Origin` 必须是本机同端口
+
+### 第二轮（2026-12-05，sol 复审 2 项 must-fix）
+
+- **链接祖先目录**：`validate_path` 现在检查 HOME→叶子整条路径的每一段，任一段是符号链接/junction 都拒绝（`~/cache-link/notes.txt` 不再能顺着 `cache-link -> ~/Documents` 删到 `~/Documents/notes.txt`）；只有「目标自身是链接 + 在 `clear_contents` 里 + 指向的不是文档/桌面/下载这类数据目录」才放行
+- **`~/.gradle`、`~/.m2`**：三平台 references 一律 🟡，只有 `caches` / `repository` 子目录可 🟢；`scan.py` 的 dev_caches 也改成只扫这两个子目录
+- 顺手修：Windows ≥260 字符长路径的「直接删除」假成功（`os.path.exists` 对长路径返回 False，被当成「已经没了」记成功），改用 `\\?\` 扩展长度路径
+- 文档：`server.py` docstring 的 `reversible` 改为「通常可逆，移动盘/网络盘可能直接删除」，与报告页说法一致
+- 测试：补链接祖先、三平台 gradle/m2、长路径用例；macOS 回收站测试改成真隔离 HOME；`Content-Type` 用例改名（`urllib` 会自动补 form 类型，原名不准）
+
+回归测试（13 → 19 项）：`python -m unittest discover -s tests -v`
 
 ## 用法
 

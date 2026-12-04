@@ -18,6 +18,8 @@ files that do not exist, so a successful trash POST is a no-op.
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -78,16 +80,56 @@ class ReferenceClassificationTests(unittest.TestCase):
                 self.assertNotIn("~/.rustup", directory,
                                  "whole ~/.rustup must not be green")
 
+    def test_no_whole_gradle_or_m2_is_green(self):
+        """.gradle / .m2 hold config next to their caches on all three platforms."""
+        for name in ("macos.md", "linux.md", "windows.md"):
+            rows = _green_rows(os.path.join(REPO, "references", name))
+            self.assertTrue(rows, "no table rows parsed from " + name)
+            for directory, tier in rows:
+                if not tier.startswith("🟢"):
+                    continue
+                flat = directory.replace("`", "")
+                if ".gradle" in flat:
+                    self.assertIn("caches", flat,
+                                  name + ": whole ~/.gradle must not be green")
+                if ".m2" in flat:
+                    self.assertIn("repository", flat,
+                                  name + ": whole ~/.m2 must not be green")
+
+    def test_gradle_m2_cache_subdirs_are_yellow(self):
+        for name in ("macos.md", "linux.md", "windows.md"):
+            with open(os.path.join(REPO, "references", name), encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            yellow = [ln for ln in lines if ln.startswith("| `") and "🟡" in ln]
+            self.assertTrue(any(".gradle" in ln and "caches" in ln for ln in yellow),
+                            name + " should point at .gradle/caches as 🟡")
+            self.assertTrue(any(".m2" in ln and "repository" in ln for ln in yellow),
+                            name + " should point at .m2/repository as 🟡")
+
 
 class TrashMacOSTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.home = self.tmp.name
+        self.home = os.path.realpath(self.tmp.name)
         self.victim = os.path.join(self.home, "victim.txt")
         with open(self.victim, "w", encoding="utf-8") as f:
             f.write("keep me")
+        # Isolate HOME for real. _trash_macos must never be able to reach the
+        # actual user's Trash, so both the env vars expanduser() reads and the
+        # module-level HOME used by validate_path point at the temp dir.
+        self._env = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+        os.environ["HOME"] = self.home
+        os.environ["USERPROFILE"] = self.home
+        self._orig_home = srv.HOME
+        srv.HOME = self.home
 
     def tearDown(self):
+        srv.HOME = self._orig_home
+        for key, value in self._env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         self.tmp.cleanup()
 
     def test_failure_raises_and_moves_nothing(self):
@@ -113,7 +155,7 @@ class TrashMacOSTests(unittest.TestCase):
         self.assertNotIn("basename(path.rstrip", src)
 
 
-def _hostile_analysis(home, victim):
+def _analysis(home, green=(), yellow=(), red=()):
     return {
         "generated_at": "2026-01-01 00:00:00",
         "scan_seconds": 1.0,
@@ -124,16 +166,21 @@ def _hostile_analysis(home, victim):
                    "disk_name": "/", "disks": [{"name": "/", "total": "约 100 GB",
                                                 "used": "约 50 GB", "free": "约 50 GB"}]},
         "top5": [],
-        "green": [{"name": "victim", "path": victim, "size_estimate": "约 1 GB",
-                   "kill_processes": [], "trash_paths": [victim], "commands": []}],
-        "yellow": [],
-        "red": [],
+        "green": list(green),
+        "yellow": list(yellow),
+        "red": list(red),
         "denied": [],
         "summary": {"overview": "test",
                     "tier_stats": {"green": "约 1 GB", "yellow": "约 0 GB",
                                    "red": "约 0 GB"},
                     "priority": [], "long_term": []},
     }
+
+
+def _hostile_analysis(home, victim):
+    return _analysis(home, green=[{
+        "name": "victim", "path": victim, "size_estimate": "约 1 GB",
+        "kill_processes": [], "trash_paths": [victim], "commands": []}])
 
 
 class ServerHttpTests(unittest.TestCase):
@@ -192,7 +239,10 @@ class ServerHttpTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertFalse(body.get("ok"))
 
-    def test_post_rejects_missing_content_type(self):
+    def test_post_rejects_form_urlencoded_content_type(self):
+        # urllib adds application/x-www-form-urlencoded itself when data= is
+        # passed, so "no explicit type" is really the browser-simple-request
+        # case — exactly what the server must refuse.
         status, body = self._post(content_type=None)
         self.assertEqual(status, 400)
         self.assertFalse(body.get("ok"))
@@ -253,6 +303,159 @@ class BuildReportEscapingTests(unittest.TestCase):
             self.assertIn(ESC + "u003c/script" + ESC + "u003e", body)
             self.assertIn(ESC + "u0026", body)
             self.assertIn(ESC + "u003e", body)
+
+
+def _serve(home):
+    """Start the real handler on 127.0.0.1 with `home` as HOME."""
+    srv.HOME = home
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), srv.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+def _load(home, green=(), yellow=()):
+    path = os.path.join(home, "analysis.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(_analysis(home, green=green, yellow=yellow), f, ensure_ascii=False)
+    srv.DATA, srv.TPL, srv.RM_ALLOW, srv.TRASH_ALLOW, srv.OPEN_ALLOW = srv.load(path)
+
+
+def _post_action(port, paths, mode):
+    body = json.dumps({"token": srv.TOKEN, "mode": mode,
+                       "paths": list(paths)}).encode("utf-8")
+    req = urllib.request.Request("http://127.0.0.1:%d/action" % port, data=body,
+                                 method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
+
+
+class LinkAncestorTests(unittest.TestCase):
+    """sol MUST-fix: a link in the MIDDLE of the path must not be followed.
+
+    `~/docs-link -> ~/Documents`, report lists green `~/docs-link/notes.txt`:
+    realpath resolves it to `~/Documents/notes.txt`, so a leaf-only link check
+    would delete the real document. Every component from HOME down is checked.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.realpath(self.tmp.name)
+        self.docs = os.path.join(self.home, "Documents")
+        os.makedirs(self.docs)
+        self.doc = os.path.join(self.docs, "notes.txt")
+        with open(self.doc, "w", encoding="utf-8") as f:
+            f.write("irreplaceable")
+        self.cache_target = os.path.join(self.home, ".dev-cache", "cache")
+        os.makedirs(self.cache_target)
+        with open(os.path.join(self.cache_target, "a.bin"), "w", encoding="utf-8") as f:
+            f.write("cache")
+        self.link = os.path.join(self.home, "cache-link")
+        self.doc_link = os.path.join(self.home, "docs-link")
+        try:
+            os.symlink(self.cache_target, self.link, target_is_directory=True)
+            os.symlink(self.docs, self.doc_link, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            # Windows without the symlink privilege: junctions need none.
+            ok = True
+            for src, dst in ((self.link, self.cache_target),
+                             (self.doc_link, self.docs)):
+                r = subprocess.run(["cmd", "/c", "mklink", "/J", src, dst],
+                                   capture_output=True)
+                ok = ok and r.returncode == 0
+            if not ok:
+                self.tmp.cleanup()
+                self.skipTest("neither symlinks nor junctions are available")
+        self._orig_home = srv.HOME
+        self.httpd = _serve(self.home)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        srv.HOME = self._orig_home
+        self.tmp.cleanup()
+
+    def test_link_in_middle_is_refused(self):
+        via_link = os.path.join(self.doc_link, "notes.txt")
+        _load(self.home, green=[{"name": "notes", "path": via_link,
+                                 "size_estimate": "约 1 GB",
+                                 "trash_paths": [via_link]}])
+        status, body = _post_action(self.port, [via_link], "rm")
+        self.assertEqual(status, 403, body)
+        self.assertTrue(os.path.exists(self.doc), "the real document must survive")
+
+    def test_clear_contents_target_may_be_the_link_itself(self):
+        _load(self.home, green=[{"name": "cache", "path": "~/.cache",
+                                 "size_estimate": "约 1 GB",
+                                 "trash_paths": [self.link],
+                                 "clear_contents": True}])
+        status, body = _post_action(self.port, [self.link], "trash")
+        # A platform without a trash command may fail the action (500); what is
+        # asserted here is that validation no longer refuses the link outright.
+        self.assertNotEqual(status, 403, body)
+        self.assertTrue(os.path.islink(self.link) or os.path.exists(self.link),
+                        "the link itself must not be removed")
+
+    def test_clear_contents_link_into_data_folder_is_refused(self):
+        _load(self.home, green=[{"name": "cache", "path": "~/docs-link",
+                                 "size_estimate": "约 1 GB",
+                                 "trash_paths": [self.doc_link],
+                                 "clear_contents": True}])
+        status, body = _post_action(self.port, [self.doc_link], "trash")
+        self.assertEqual(status, 403, body)
+        self.assertTrue(os.path.exists(self.doc))
+
+
+@unittest.skipUnless(sys.platform.startswith("win"),
+                     "MAX_PATH semantics are Windows-specific")
+class LongPathTests(unittest.TestCase):
+    """Regression: a >MAX_PATH target was reported deleted while still on disk."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.home = os.path.realpath(self.tmp.name)
+        deep = os.path.join(self.home,
+                            *["longname_padding_segment_%02d" % i for i in range(8)])
+        os.makedirs("\\\\?\\" + deep)
+        self.victim = os.path.join(deep, "cache.bin")
+        with open("\\\\?\\" + self.victim, "wb") as f:
+            f.write(b"x" * 64)
+        self._orig_home = srv.HOME
+        self.httpd = _serve(self.home)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        srv.HOME = self._orig_home
+        # The fixture is longer than MAX_PATH: plain rmtree cannot walk it, so
+        # remove it through the extended-length API before tempfile cleans up.
+        try:
+            shutil.rmtree("\\\\?\\" + self.tmp.name)
+        except OSError:
+            pass
+        self.tmp.cleanup()
+
+    def _exists(self):
+        return os.path.exists("\\\\?\\" + self.victim)
+
+    def test_long_path_rm_is_not_a_fake_success(self):
+        self.assertGreaterEqual(len(self.victim), 260,
+                                "fixture must exceed MAX_PATH")
+        _load(self.home, green=[{"name": "long", "path": self.victim,
+                                 "size_estimate": "约 1 GB",
+                                 "trash_paths": [self.victim]}])
+        status, body = _post_action(self.port, [self.victim], "rm")
+        if status == 200:
+            self.assertFalse(self._exists(),
+                             "reported deleted but still on disk: %r" % (body,))
+        else:
+            self.assertEqual(status, 500, body)
+            self.assertTrue(self._exists(), "a failed delete must not remove it")
 
 
 if __name__ == "__main__":

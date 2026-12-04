@@ -7,7 +7,8 @@
 | 目录 | 装什么 | 典型分级 |
 |---|---|---|
 | `~/Library/Caches/*` | 应用/工具缓存（浏览器、Homebrew、pip、playwright） | 🟢 可自动清 |
-| `~/.cache/*`、`~/.npm`、`~/.gradle`、`~/.m2` | 开发缓存 | 🟢 |
+| `~/.cache/*`、`~/.npm`、`~/.pnpm-store` | 开发缓存 | 🟢 |
+| `~/.gradle`、`~/.m2` | Gradle / Maven 家目录：`caches`、`repository` 是缓存，但同层还有 `gradle.properties`、`init.d`、`settings.xml` 等配置，以及 `mvn install` 生成的本地件 | 🟡 整目录含配置，只有核实过的缓存子目录（`~/.gradle/caches`、`~/.m2/repository`）可 🟢 |
 | `~/Library/Developer/Xcode/DerivedData` | Xcode 构建产物 | 🟢 |
 | `~/.cargo` | Rust 工具链：可执行文件、配置、凭据 + 注册表缓存 | 🟡 整目录含非缓存内容，只有核实过的缓存子目录（如 `~/.cargo/registry/cache`）可 🟢 |
 | `~/Library/Developer/CoreSimulator` | 模拟器设备数据（含应用/用户状态、测试数据） | 🟡 只有核实过的缓存子目录可 🟢，整目录不要标绿灯 |

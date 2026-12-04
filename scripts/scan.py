@@ -36,6 +36,22 @@ def human(kb):
         n /= 1024
 
 
+def dev_label(path):
+    """Display label for a dev-cache entry: HOME-relative when possible.
+
+    `.gradle/caches` and `.m2/repository` read better than the bare leaf name and
+    keep the owning tool visible — the whole `.gradle` / `.m2` is no longer
+    scanned as one "cache", because both hold config next to their caches.
+    """
+    try:
+        rel = os.path.relpath(path, HOME)
+    except ValueError:
+        rel = path
+    if rel.startswith("..") or os.path.isabs(rel):
+        return os.path.basename(path.rstrip("\\/")) or path
+    return rel.replace(os.sep, "/")
+
+
 # ======================================================================
 # macOS
 # ======================================================================
@@ -107,7 +123,7 @@ MAC_TARGETS = [
 
 MAC_DEV_CACHE_PATHS = [
     "~/Library/Caches/pip", "~/Library/Caches/uv", "~/.cache", "~/.cargo",
-    "~/.npm", "~/.pnpm-store", "~/.gradle", "~/.m2",
+    "~/.npm", "~/.pnpm-store", "~/.gradle/caches", "~/.m2/repository",
     "~/Library/Developer/Xcode/DerivedData", "~/Library/Developer/CoreSimulator",
     "~/Library/Developer/Xcode/iOS DeviceSupport", "~/Library/pnpm",
     "~/go/pkg", "~/.docker",
@@ -133,7 +149,7 @@ def dev_caches_macos():
         kb = int(m.group(1))
         if kb < 51200:
             continue
-        results.append({"name": os.path.basename(path.rstrip("/")) or path,
+        results.append({"name": dev_label(path),
                         "path": path, "size_kb": kb, "size_h": human(kb)})
     results.sort(key=lambda r: r["size_kb"], reverse=True)
     return results
@@ -305,7 +321,7 @@ def scan_windows():
 
     dev_paths = [
         os.path.join(profile, ".cache"), os.path.join(profile, ".npm"),
-        os.path.join(profile, ".gradle"), os.path.join(profile, ".m2"),
+        os.path.join(profile, ".gradle", "caches"), os.path.join(profile, ".m2", "repository"),
         os.path.join(profile, ".nuget", "packages"), os.path.join(profile, ".cargo"),
         os.path.join(local, "pip", "Cache"), os.path.join(local, "Yarn"),
         os.path.join(local, "uv"), os.path.join(local, "ms-playwright"),
@@ -321,7 +337,7 @@ def scan_windows():
             continue
         if kb < 51200:
             continue
-        dev.append({"name": os.path.basename(path.rstrip("\\/")) or path,
+        dev.append({"name": dev_label(path),
                     "path": path, "size_kb": kb, "size_h": human(kb)})
     dev.sort(key=lambda r: r["size_kb"], reverse=True)
     groups["dev_caches"] = dev
@@ -432,7 +448,7 @@ LINUX_DEV_CACHE_PATHS = [
     "~/.cache/pip", "~/.cache/uv", "~/.cache/huggingface",
     "~/.cache/ms-playwright", "~/.cache/Yarn", "~/.cache/google-cloud",
     "~/.cargo", "~/.rustup", "~/.npm", "~/.pnpm-store",
-    "~/.gradle", "~/.m2", "~/.nuget/packages",
+    "~/.gradle/caches", "~/.m2/repository", "~/.nuget/packages",
     "~/go/pkg", "~/.docker", "~/.conda", "~/.ollama",
     "~/.local/share/uv", "~/.local/share/pnpm", "~/.local/share/containers",
     "~/.local/share/Trash", "~/.vscode/extensions",
@@ -453,7 +469,7 @@ def dev_caches_linux():
         kb = int(m.group(1))
         if kb < 51200:
             continue
-        results.append({"name": os.path.basename(path.rstrip("/")) or path,
+        results.append({"name": dev_label(path),
                         "path": path, "size_kb": kb, "size_h": human(kb)})
     seen, dedup = set(), []
     for r in results:

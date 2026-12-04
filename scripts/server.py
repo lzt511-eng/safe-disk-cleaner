@@ -11,12 +11,19 @@ Usage:
 SAFETY MODEL — read before changing:
 - Allowlists: green `trash_paths` permit deletion or Trash; yellow `trash_paths`
   permit Trash only. Deletion targets must be inside HOME and cannot be protected
-  data roots, links, Git workspaces, or their parent/child directories. Opening
+  data roots, Git workspaces, or their parent/child directories. Every component
+  from HOME down to the leaf is checked for a symlink/junction: a link in the
+  middle redirects the real target elsewhere, so `~/cache-link/notes.txt` where
+  `cache-link -> ~/Documents` is refused even though the leaf is a plain file.
+  The single exception is an approved `clear_contents` target whose own leaf is
+  the link — then only that target's contents are cleared and the link is kept,
+  and the redirect target may not be one of the user's data folders. Opening
   report-listed apps additionally permits the platform application directories.
 - Bound to 127.0.0.1 only; every POST requires the session token; Host header
   must be 127.0.0.1 (blocks DNS-rebinding from a malicious page).
-- Two modes: "trash" (Finder / gio -> Trash, reversible) and "rm" (immediate,
-  irreversible). The browser confirms each action before sending.
+- Two modes: "trash" (Finder / gio / Recycle Bin, usually reversible — removable
+  media and network locations may be deleted outright, which the report says) and
+  "rm" (immediate, irreversible). The browser confirms each action before sending.
 - Item flag "clear_contents": approved directory is emptied child-by-child and
   the directory itself is kept, so symlinks pointing at it (e.g. ~/.cache ->
   ~/.dev-cache/cache) never dangle. Without the flag a directory is removed
@@ -53,6 +60,61 @@ CLEAR_CONTENTS = set()  # realpath'd dirs whose CONTENTS are cleared, dir kept
 
 def expand(p):
     return os.path.realpath(os.path.expanduser(p))
+
+def _long(p):
+    """Windows: switch paths at/over MAX_PATH to the extended-length form.
+
+    Without the `\\\\?\\` prefix os.path.exists() reports False for a long path
+    and os.remove()/shutil.rmtree() fail with FileNotFoundError, which used to be
+    swallowed as "already gone". UNC paths keep their form (prefixed UNC support
+    is limited) so they fail loudly instead of silently.
+    """
+    if not sys.platform.startswith("win") or len(p) < 260 or p.startswith("\\\\?\\"):
+        return p
+    ap = os.path.abspath(p)
+    if ap.startswith("\\\\"):
+        return ap
+    return "\\\\?\\" + ap
+
+# User data folders: a clear_contents target may point at them, but emptying one
+# is never a cache cleanup. Checked against the resolved target, not the link.
+SENSITIVE_ROOTS = ("Documents", "Desktop", "Downloads", "Pictures", "Videos", "Music")
+
+
+def is_sensitive_data(rp):
+    """True when `rp` is one of the user's data folders or sits inside one."""
+    for name in SENSITIVE_ROOTS:
+        base = os.path.join(HOME, name)
+        if rp == base or rp.startswith(base + os.sep):
+            return True
+    return False
+
+
+def first_link_component(path):
+    """First symlink/junction between HOME and `path` (inclusive), or None.
+
+    `expand()` runs realpath, which silently resolves a link in the middle of a
+    path: with `cache-link -> ~/Documents`, `~/cache-link/notes.txt` resolves to
+    `~/Documents/notes.txt`, so checking only the leaf lets the delete hit the
+    real file. Walking every component keeps the check on the path the report
+    named. Components above HOME belong to the OS (`/Users` firmlinks, distro
+    `/home` symlinks) and are deliberately not inspected.
+    """
+    home = os.path.normcase(os.path.abspath(HOME))
+    cur = os.path.abspath(os.path.expanduser(path))
+    while True:
+        try:
+            if os.path.lexists(_long(cur)) and is_link(_long(cur)):
+                return cur
+        except OSError:
+            return cur  # cannot decide -> treat as a link and fail closed
+        if os.path.normcase(cur) == home:
+            return None
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return None
+        cur = parent
+
 
 def _safe_json(data):
     """Serialize to JSON safe to embed inside an HTML <script> block.
@@ -117,8 +179,8 @@ def clear_contents(directory, action):
     `action` unchanged — links stay links (never followed), matching
     hard_delete/move_to_trash semantics.
     """
-    for entry in sorted(os.scandir(directory), key=lambda e: e.name):
-        if not os.path.lexists(entry.path):
+    for entry in sorted(os.scandir(_long(directory)), key=lambda e: e.name):
+        if not os.path.lexists(_long(entry.path)):
             continue
         action(entry.path)
 
@@ -217,8 +279,16 @@ def validate_path(path, mode, allow):
         raise ValueError("路径越界：" + path)
     if mode != "open":
         protected = {HOME, os.path.join(HOME, "Library"), os.path.join(HOME, "AppData")}
-        if rp in protected or (os.path.lexists(raw) and is_link(raw)):
-            raise ValueError("不能清理主目录、数据根目录或链接：" + path)
+        if rp in protected:
+            raise ValueError("不能清理主目录或数据根目录：" + path)
+        # A link anywhere on the named path redirects the delete elsewhere; only
+        # an approved clear_contents target may itself be the link (its contents
+        # are cleared and the link survives), and never into a data folder.
+        link = first_link_component(raw)
+        if link is not None:
+            leaf_is_link = os.path.normcase(link) == os.path.normcase(raw)
+            if not (leaf_is_link and rp in CLEAR_CONTENTS and not is_sensitive_data(rp)):
+                raise ValueError("路径经过链接或 junction，拒绝清理：" + path)
         # A git checkout/worktree is not disposable cache, including its children.
         if any((parent / ".git").exists() or parent.name == ".git" for parent in (Path(rp), *Path(rp).parents)):
             raise ValueError("项目或工作区请使用项目自身的清理流程：" + path)
@@ -233,6 +303,7 @@ def validate_path(path, mode, allow):
 
 
 def hard_delete(path):
+    path = _long(path)
     def readonly_retry(func, target, exc_info):
         if not isinstance(exc_info[1], PermissionError):
             raise exc_info[1]
@@ -370,8 +441,11 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if mode == "open":
                     open_in_file_manager(rp)
-                elif not os.path.exists(rp):
-                    pass  # already gone, treat as success
+                elif not os.path.lexists(_long(rp)):
+                    # Use lexists + the extended-length form: plain exists() says
+                    # False for a >MAX_PATH path, which used to report a fake
+                    # success while the file stayed on disk.
+                    pass
                 elif mode == "trash":
                     if rp in CLEAR_CONTENTS and os.path.isdir(rp):
                         clear_contents(rp, move_to_trash)

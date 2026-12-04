@@ -16,7 +16,8 @@ Windows 通常多个盘（C:、D:…）。磁盘总览会列出所有盘，但**
 | `%APPDATA%`（Roaming） | 应用配置/数据 | 🟡 |
 | 浏览器缓存 `%LOCALAPPDATA%\Google\Chrome\User Data\*\Cache`、Edge 同构 | 浏览器缓存 | 🟢 |
 | 浏览器 `User Data\<Profile>`（非 Cache 部分） | 书签/登录态 | 🟡 |
-| `%USERPROFILE%\.cache`、`.npm`、`.gradle`、`.m2`、`.nuget\packages`、`%LOCALAPPDATA%\pip\Cache`、`Yarn` | 开发缓存 | 🟢 |
+| `%USERPROFILE%\.cache`、`.npm`、`.nuget\packages`、`%LOCALAPPDATA%\pip\Cache`、`Yarn` | 开发缓存 | 🟢 |
+| `%USERPROFILE%\.gradle`、`.m2` | Gradle / Maven 家目录：`caches`、`repository` 是缓存，但同层还有 `gradle.properties`、`init.d`、`settings.xml` 等配置，以及 `mvn install` 生成的本地件 | 🟡 整目录含配置，只有核实过的缓存子目录（`.gradle\caches`、`.m2\repository`）可 🟢 |
 | `C:\Program Files`、`Program Files (x86)` | 应用本体 | 🔴 仅重复/想卸时上灯，否则归蓝色 |
 | `%USERPROFILE%\Downloads` 的安装包 | exe/msi 残留 | 🟢 |
 | `C:\$Recycle.Bin` | 回收站 | 🟡 提示用户清空 |

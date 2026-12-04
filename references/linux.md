@@ -9,7 +9,8 @@
 | 目录 | 装什么 | 典型分级 |
 |---|---|---|
 | `~/.cache/*` | 应用/工具缓存（pip、uv、huggingface、浏览器） | 🟢 可自动清 |
-| `~/.npm`、`~/.gradle`、`~/.m2`、`~/go/pkg` | 开发缓存/工具链 | 🟢 |
+| `~/.npm`、`~/go/pkg` | 开发缓存/工具链 | 🟢 |
+| `~/.gradle`、`~/.m2` | Gradle / Maven 家目录：`caches`、`repository` 是缓存，但同层还有 `gradle.properties`、`init.d`、`settings.xml` 等配置，以及 `mvn install` 生成的本地件 | 🟡 整目录含配置，只有核实过的缓存子目录（`~/.gradle/caches`、`~/.m2/repository`）可 🟢 |
 | `~/.cargo`、`~/.rustup` | Rust 工具链：可执行文件、配置 + 注册表/工具链数据 | 🟡 整目录含非缓存内容，只有核实过的缓存子目录（如 `~/.cargo/registry/cache`）可 🟢 |
 | `~/.local/share/Trash` | 回收站内容（已删待清） | 🟢 清空回收站（需确认） |
 | `~/.local/share/*` | 应用数据（flatpak、podman、pnpm、聊天记录） | 🟡 多为用户数据 |
