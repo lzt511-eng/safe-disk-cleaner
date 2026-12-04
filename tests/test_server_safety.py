@@ -458,5 +458,76 @@ class LongPathTests(unittest.TestCase):
             self.assertTrue(self._exists(), "a failed delete must not remove it")
 
 
+class ByeTests(unittest.TestCase):
+    """Closing the report page must end the loop instead of holding the port.
+
+    The page sends a beacon to /bye on `pagehide`; without a matching token any
+    other page in the same browser could stop the service, so the token stays.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.realpath(self.tmp.name)
+        self._orig_home = srv.HOME
+        self.httpd = _serve(self.home)
+        self.port = self.httpd.server_address[1]
+        srv.STOP = False
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        srv.HOME = self._orig_home
+        srv.STOP = False
+        self.tmp.cleanup()
+
+    def _bye(self, token):
+        body = json.dumps({"token": token}).encode("utf-8")
+        req = urllib.request.Request("http://127.0.0.1:%d/bye" % self.port,
+                                     data=body, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}")
+
+    def test_bye_requires_the_session_token(self):
+        status, body = self._bye("not-the-token")
+        self.assertEqual(status, 403, body)
+        self.assertFalse(srv.STOP, "a bogus token must not stop the service")
+
+    def test_bye_stops_the_loop(self):
+        status, body = self._bye(srv.TOKEN)
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body.get("bye"))
+        self.assertTrue(srv.STOP)
+
+    def test_template_beacons_on_pagehide(self):
+        with open(os.path.join(REPO, "assets", "report_template.html"), encoding="utf-8") as f:
+            tpl = f.read()
+        self.assertIn("pagehide", tpl)
+        self.assertIn("sendBeacon", tpl)
+        self.assertIn("'/bye'", tpl)
+
+    def test_template_heartbeats_while_open(self):
+        # A 60 s idle timeout only works if the open page keeps touching it.
+        with open(os.path.join(REPO, "assets", "report_template.html"), encoding="utf-8") as f:
+            tpl = f.read()
+        self.assertIn("'/ping'", tpl)
+        self.assertIn("setInterval", tpl)
+
+    def test_ping_refreshes_last_activity(self):
+        import time as _t
+        old = _t.monotonic() - 100
+        srv.LAST_ACTIVITY = old
+        with urllib.request.urlopen("http://127.0.0.1:%d/ping" % self.port, timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            self.assertEqual(json.loads(r.read()), {"ok": True})
+        self.assertGreater(srv.LAST_ACTIVITY, old)
+
+    def test_idle_timeout_is_short(self):
+        self.assertEqual(srv.IDLE_TIMEOUT, 60)
+
+
 if __name__ == "__main__":
     unittest.main()

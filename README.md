@@ -45,7 +45,12 @@ macOS / Windows / Linux 只读存储分析助手（agent 驱动的 skill，不�
 - 文档：`server.py` docstring 的 `reversible` 改为「通常可逆，移动盘/网络盘可能直接删除」，与报告页说法一致
 - 测试：补链接祖先、三平台 gradle/m2、长路径用例；macOS 回收站测试改成真隔离 HOME；`Content-Type` 用例改名（`urllib` 会自动补 form 类型，原名不准）
 
-回归测试（13 → 19 项）：`python -m unittest discover -s tests -v`
+回归测试（13 → 22 项）：`python -m unittest discover -s tests -v`
+
+### 第三轮（2026-12-05，实测后补）
+
+- 报告页关掉即退：模板在 `pagehide` 时向 `/bye` 发一个带 token 的 `sendBeacon`，`server.py` 收到就把主循环停掉。以前关标签页对服务端不算事件，进程会一直占着端口等空闲超时；`/bye` 仍校验 Host 与 token，任意其他页面关不掉它。
+- 空闲超时 30 分钟 → **60 秒**。为了不误杀正在读报告的会话，页面开着时每 20 秒心跳一次 `/ping`；关掉页面心跳停止，即使 beacon 丢了也会在 60 秒内退出。
 
 ## 用法
 

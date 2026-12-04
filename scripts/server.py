@@ -47,6 +47,9 @@ TEMPLATE = os.path.join(HERE, "..", "assets", "report_template.html")
 HOME = os.path.realpath(os.path.expanduser("~"))
 TOKEN = secrets.token_urlsafe(24)
 LAST_ACTIVITY = time.monotonic()
+STOP = False  # set by the page's pagehide beacon so closing the tab ends the loop
+IDLE_TIMEOUT = 60  # seconds without a request before the server gives up
+HEARTBEAT_MS = 20000  # the page pings /ping this often while it is open
 
 DATA = {}
 TPL = ""
@@ -377,7 +380,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.valid_host():
             return
-        if self.path in ("/", "/index.html"):
+        if self.path == "/ping":
+            # Heartbeat from the open report page: keeps a short idle timeout
+            # from cutting the session while the user is still reading.
+            self._send(200, json.dumps({"ok": True}))
+        elif self.path in ("/", "/index.html"):
             blob = _safe_json(DATA)
             cfg = json.dumps({"token": TOKEN, "endpoint": "/action"})
             html = TPL.replace("__REPORT_DATA__", blob).replace("__DELETE_CONFIG__", cfg)
@@ -385,7 +392,32 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._send(404, "not found", "text/plain")
 
+    def _bye(self):
+        """Shutdown request from the report page's `pagehide` beacon.
+
+        Closing the tab must end the server right away instead of leaving it
+        bound to a port for the full 30-minute idle window. The session token is
+        still required, so an unrelated page in the same browser cannot stop the
+        service; nothing is deleted or moved by this endpoint.
+        """
+        global STOP
+        if not self.valid_host():
+            return
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            req = json.loads(self.rfile.read(n) or b"{}")
+        except Exception:
+            req = {}
+        if not isinstance(req, dict) or req.get("token") != TOKEN:
+            self._send(403, json.dumps({"ok": False, "error": "token 校验失败"}))
+            return
+        STOP = True
+        self._send(200, json.dumps({"ok": True, "bye": True}))
+
     def do_POST(self):
+        if self.path == "/bye":
+            self._bye()
+            return
         if self.path != "/action":
             self._send(404, json.dumps({"ok": False, "error": "not found"}))
             return
@@ -467,19 +499,24 @@ def main():
     if len(sys.argv) < 2:
         print(__doc__)
         sys.exit(1)
-    global DATA, TPL, RM_ALLOW, TRASH_ALLOW, OPEN_ALLOW
+    global DATA, TPL, RM_ALLOW, TRASH_ALLOW, OPEN_ALLOW, STOP
+    STOP = False
     DATA, TPL, RM_ALLOW, TRASH_ALLOW, OPEN_ALLOW = load(sys.argv[1])
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     port = srv.server_address[1]
     url = "http://127.0.0.1:%d/" % port
     print("报告服务已启动：" + url, flush=True)
     print("绿灯可删 %d 项 | 橙灯可移废纸篓/打开文件夹 %d 项 | 页面上点" % (len(RM_ALLOW), len(TRASH_ALLOW) - len(RM_ALLOW)))
-    print("用完按 Ctrl+C 停止；连续 30 分钟无请求自动退出。", flush=True)
+    print("关掉报告页会立即退出；页面开着时每 %.0f 秒心跳一次，%.0f 秒无请求自动退出。"
+          % (HEARTBEAT_MS / 1000.0, IDLE_TIMEOUT), flush=True)
     webbrowser.open(url)
     srv.timeout = 1
     try:
-        while time.monotonic() - LAST_ACTIVITY < 1800:
+        while not STOP and time.monotonic() - LAST_ACTIVITY < IDLE_TIMEOUT:
             srv.handle_request()
+        if STOP:
+            time.sleep(0.2)  # let the beacon response flush before closing the socket
+            print("报告页已关闭，服务已停止。", flush=True)
     except KeyboardInterrupt:
         print("\n已停止服务。")
     finally:
