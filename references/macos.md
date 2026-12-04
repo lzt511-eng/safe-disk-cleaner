@@ -7,8 +7,10 @@
 | 目录 | 装什么 | 典型分级 |
 |---|---|---|
 | `~/Library/Caches/*` | 应用/工具缓存（浏览器、Homebrew、pip、playwright） | 🟢 可自动清 |
-| `~/.cache/*`、`~/.npm`、`~/.cargo`、`~/.gradle`、`~/.m2` | 开发缓存 | 🟢 |
-| `~/Library/Developer/Xcode/DerivedData`、`CoreSimulator` | Xcode 构建/模拟器 | 🟢 |
+| `~/.cache/*`、`~/.npm`、`~/.gradle`、`~/.m2` | 开发缓存 | 🟢 |
+| `~/Library/Developer/Xcode/DerivedData` | Xcode 构建产物 | 🟢 |
+| `~/.cargo` | Rust 工具链：可执行文件、配置、凭据 + 注册表缓存 | 🟡 整目录含非缓存内容，只有核实过的缓存子目录（如 `~/.cargo/registry/cache`）可 🟢 |
+| `~/Library/Developer/CoreSimulator` | 模拟器设备数据（含应用/用户状态、测试数据） | 🟡 只有核实过的缓存子目录可 🟢，整目录不要标绿灯 |
 | `~/Library/Containers/<UUID 或 bundleid>` | 沙盒应用数据（聊天记录、离线视频、设置） | 🟡 多为用户数据 |
 | `~/Library/Application Support/*` | 应用数据（Chrome Profile、Claude VM、飞书） | 🟡 |
 | `~/Downloads` 里的 .dmg/.pkg | 安装包残留 | 🟢 |

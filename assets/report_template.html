@@ -301,7 +301,7 @@ function doBatch(btn, mode){
     JSON.parse(decodeURIComponent(escape(atob(w.dataset.paths)))).forEach(p=>allPaths.push(p));
     const sz=w.closest('.item').querySelector('.item-size'); if(sz) gb+=parseGB(sz.textContent);
   });
-  const verb = mode==='rm' ? '直接删除（不可恢复）' : '移到废纸篓（可逆，清空后释放）';
+  const verb = mode==='rm' ? '直接删除（不可恢复）' : '移到废纸篓（通常可逆，清空后释放；个别位置可能直接删除）';
   const sizeStr = gb>0 ? `，约 ${gb.toFixed(1)} GB` : '';
   if(!confirm(`确认将这组 ${wraps.length} 项缓存全部${verb}？\n共 ${allPaths.length} 个路径${sizeStr}。`)) return;
   postAction(secActions, allPaths, mode).then(res=>{
@@ -333,7 +333,7 @@ function delBlock(it){
       <button class="del-btn danger" onclick="doDelete(this,'rm')">直接删除</button>
       <span class="del-status"></span>
     </div>
-    <div class="del-note"><b>移到废纸篓</b>：可逆，删错能从${FM}废纸篓捞回，但要清空废纸篓才真正释放空间。<b>直接删除</b>：不进入废纸篓、不可恢复。绿灯都是可再生缓存，删了会自动重建。</div>
+    <div class="del-note"><b>移到废纸篓</b>：通常可逆，删错一般能从${FM}废纸篓捞回，但要清空废纸篓才真正释放空间；个别位置（如移动硬盘、网络盘）可能无法回收、直接删除。<b>直接删除</b>：不进入废纸篓、不可恢复。绿灯都是可再生缓存，删了会自动重建。</div>
   </div>`;
 }
 
@@ -351,13 +351,13 @@ function postAction(wrap, paths, mode){
 function doDelete(btn, mode){
   const wrap = btn.closest('.del-actions');
   const paths = JSON.parse(decodeURIComponent(escape(atob(wrap.dataset.paths))));
-  const verb = mode==='rm' ? '直接删除（不可恢复）' : '移到废纸篓（回收站可恢复）';
+  const verb = mode==='rm' ? '直接删除（不可恢复）' : '移到废纸篓（一般可从回收站恢复，个别位置可能直接删除）';
   if(!confirm(`确认${verb}以下 ${paths.length} 个路径？\n\n`+paths.join('\n'))) return;
   postAction(wrap, paths, mode).then(res=>{
     const status = wrap.querySelector('.del-status');
     remainingCleanupPaths(wrap, res.done || []);
     if(res.ok){
-      status.textContent = mode==='rm' ? '✓ 已删除（实际释放量以磁盘统计为准）' : '✓ 已移到废纸篓（回收站可恢复，清空后释放空间）';
+      status.textContent = mode==='rm' ? '✓ 已删除（实际释放量以磁盘统计为准）' : '✓ 已移到废纸篓（一般可从回收站恢复，清空后释放空间；个别位置可能无法回收）';
       status.className='del-status ok';
       wrap.querySelectorAll('.del-btn.trash,.del-btn.danger').forEach(b=>b.remove());
       // 折叠状态下也能看到：标题行打上徽标 + 整行变灰
@@ -400,14 +400,14 @@ function renderYellow(items){
   return section('🟡 需你参与的手动清理（含用户数据）', items.length, cards);
 }
 
-// 橙灯操作：打开文件夹（去自己审查删）+ 仅当有核实过的安全子路径时给「移到废纸篓」（只可逆，不直接删）
+// 橙灯操作：打开文件夹（去自己审查删）+ 仅当有核实过的安全子路径时给「移到废纸篓」（只进废纸篓，不直接删）
 function yellowActions(it){
   if(!DELETE) return '';
   const hasTrash = it.trash_paths && it.trash_paths.length;
   const trashBtn = hasTrash
     ? `<button class="del-btn trash" onclick="doDelete(this,'trash')">移到废纸篓（仅安全部分）</button>` : '';
   const trashNote = hasTrash
-    ? `<b>移到废纸篓（仅安全部分）</b>：只移这一项核实过可安全清理的子目录，可逆、需清空废纸篓才释放空间。` : '';
+    ? `<b>移到废纸篓（仅安全部分）</b>：只移这一项核实过可安全清理的子目录，一般可逆、需清空废纸篓才释放空间；个别位置可能无法回收。` : '';
   const openNote = it.open_note ? esc(it.open_note) : '';
   return `<div class="field del-actions" data-paths="${hasTrash?b64(it.trash_paths):''}" data-open="${b64([it.path])}">
     <div class="label">在网页上处理</div>

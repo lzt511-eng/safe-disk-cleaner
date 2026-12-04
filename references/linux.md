@@ -9,7 +9,8 @@
 | 目录 | 装什么 | 典型分级 |
 |---|---|---|
 | `~/.cache/*` | 应用/工具缓存（pip、uv、huggingface、浏览器） | 🟢 可自动清 |
-| `~/.npm`、`~/.cargo`、`~/.rustup`、`~/.gradle`、`~/.m2`、`~/go/pkg` | 开发缓存/工具链 | 🟢 |
+| `~/.npm`、`~/.gradle`、`~/.m2`、`~/go/pkg` | 开发缓存/工具链 | 🟢 |
+| `~/.cargo`、`~/.rustup` | Rust 工具链：可执行文件、配置 + 注册表/工具链数据 | 🟡 整目录含非缓存内容，只有核实过的缓存子目录（如 `~/.cargo/registry/cache`）可 🟢 |
 | `~/.local/share/Trash` | 回收站内容（已删待清） | 🟢 清空回收站（需确认） |
 | `~/.local/share/*` | 应用数据（flatpak、podman、pnpm、聊天记录） | 🟡 多为用户数据 |
 | `~/snap/*` | snap 应用用户数据（含缓存子目录 `~/snap/*/current/.cache`） | 🟡 用户数据，缓存子路径可 🟢 |

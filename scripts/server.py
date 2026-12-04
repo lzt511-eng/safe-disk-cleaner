@@ -27,6 +27,7 @@ import os
 import secrets
 import stat
 from pathlib import Path
+from urllib.parse import urlparse
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,20 @@ CLEAR_CONTENTS = set()  # realpath'd dirs whose CONTENTS are cleared, dir kept
 
 def expand(p):
     return os.path.realpath(os.path.expanduser(p))
+
+def _safe_json(data):
+    """Serialize to JSON safe to embed inside an HTML <script> block.
+
+    Escapes <, > and & so a value containing </script> cannot terminate the
+    script element and inject markup. The backslash is built with chr(92)
+    so the source never contains a literal backslash-u escape.
+    """
+    bs = chr(92)
+    return (json.dumps(data, ensure_ascii=False)
+            .replace("<", bs + "u003c")
+            .replace(">", bs + "u003e")
+            .replace("&", bs + "u0026"))
+
 
 
 def load(src):
@@ -121,13 +136,14 @@ def move_to_trash(path):
 
 def _trash_macos(path):
     # osascript Finder delete -> macOS Trash, recoverable. First run may prompt
-    # for Finder automation permission. Fall back to ~/.Trash move if it fails.
+    # for Finder automation permission. Fail closed on failure: there is no
+    # ~/.Trash fallback move -- a basename + second-resolution timestamp
+    # destination can collide with an unrelated file and overwrite it, so a
+    # failed trash raises instead of being silently marked cleaned.
     script = 'tell application "Finder" to delete (POSIX file %s as alias)' % json.dumps(path)
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     if r.returncode != 0:
-        dest = os.path.join(HOME, ".Trash",
-                            os.path.basename(path.rstrip("/")) + "." + time.strftime("%H%M%S"))
-        shutil.move(path, dest)
+        raise OSError((r.stderr or "Finder 移废纸篓失败").strip())
 
 
 def _trash_windows(path):
@@ -291,7 +307,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host():
             return
         if self.path in ("/", "/index.html"):
-            blob = json.dumps(DATA, ensure_ascii=False).replace("<", "\\u003c")
+            blob = _safe_json(DATA)
             cfg = json.dumps({"token": TOKEN, "endpoint": "/action"})
             html = TPL.replace("__REPORT_DATA__", blob).replace("__DELETE_CONFIG__", cfg)
             self._send(200, html, "text/html; charset=utf-8")
@@ -304,6 +320,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.valid_host():
             return
+        # A cross-origin page must not be able to POST a simple (non-JSON)
+        # request that skips the CORS preflight: require the JSON content
+        # type the report page itself sends, and require a matching local
+        # Origin when one is present.
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._send(400, json.dumps({"ok": False, "error": "Content-Type 必须是 application/json"}))
+            return
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            try:
+                o = urlparse(origin)
+                port = self.server.server_address[1]
+                if (o.scheme != "http" or o.hostname not in ("127.0.0.1", "localhost")
+                        or o.port != port):
+                    raise ValueError("bad origin")
+            except (ValueError, TypeError):
+                self._send(403, json.dumps({"ok": False, "error": "Origin 不被允许"}))
+                return
         try:
             n = int(self.headers.get("Content-Length", 0))
             req = json.loads(self.rfile.read(n) or b"{}")

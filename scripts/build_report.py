@@ -29,6 +29,19 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "assets", "report_template.html")
 
+def _safe_json(data):
+    """Serialize to JSON safe to embed inside an HTML <script> block.
+
+    Escapes <, > and & so a value containing </script> cannot terminate the
+    script element and inject markup.
+    """
+    bs = chr(92)
+    return (json.dumps(data, ensure_ascii=False)
+            .replace("<", bs + "u003c")
+            .replace(">", bs + "u003e")
+            .replace("&", bs + "u0026"))
+
+
 
 def main():
     if len(sys.argv) < 2:
@@ -43,7 +56,7 @@ def main():
     with open(TEMPLATE, "r", encoding="utf-8-sig") as f:
         tpl = f.read()
 
-    blob = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    blob = _safe_json(data)
     # 静态报告不带删除能力（DELETE=null），删除按钮只在 server.py 服务时出现
     html = tpl.replace("__REPORT_DATA__", blob).replace("__DELETE_CONFIG__", "null")
 
