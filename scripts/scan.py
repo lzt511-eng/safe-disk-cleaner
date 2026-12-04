@@ -153,7 +153,7 @@ def scan_macos():
 
 
 # ======================================================================
-# Windows  (UNTESTED on this build — stdlib only: os, shutil, ctypes)
+# Windows  (tested on real Windows 2026-12-04 — stdlib only: os, shutil, ctypes)
 # ======================================================================
 def dir_size_bytes(path):
     """Recursive size in bytes via os.scandir. Skips symlinks and unreadable."""

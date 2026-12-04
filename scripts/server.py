@@ -97,7 +97,7 @@ def _trash_macos(path):
 
 def _trash_windows(path):
     # Send to Recycle Bin via SHFileOperationW with FOF_ALLOWUNDO (stdlib ctypes).
-    # UNTESTED on this build — verify on a real Windows machine.
+    # Tested on real Windows 2026-12-04 (scan + report + one-click delete).
     import ctypes
     from ctypes import wintypes
 

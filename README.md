@@ -9,7 +9,7 @@ macOS / Windows 只读存储分析助手（agent 驱动的 skill，不是双击�
 ## 平台状态
 
 - **macOS**：完整实现并实测（扫描 / 报告 / 一键删除全验证过）。
-- **Windows**：代码已写（`scan.py` 的 `scan_windows`、`server.py` 的 `SHFileOperationW` 回收站），但**未在真实 Windows 上实测**。首次在 Windows 跑要核对目标目录路径、`os.scandir` 大小、回收站删除是否正常。多盘符已支持。
+- **Windows**：代码已写（`scan.py` 的 `scan_windows`、`server.py` 的 `SHFileOperationW` 回收站），已在真实 Windows 上实测（扫描 / 报告 / 一键删除全验证过，2026-12-04 用户确认）。多盘符已支持。
 
 ## 安全模型
 
